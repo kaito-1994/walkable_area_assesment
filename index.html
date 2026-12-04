@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>歩いて暮らせる街 6要素診断</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* 6要素を植物に見立てた色。根=土色の茶、葉=緑、茎=深緑青、花=桃、土=黄土、水=青 */
+:root{
+  --bg:#f6f4ee;--panel:#fff;--ink:#1f2421;--sub:#5d655f;--line:#e2ded3;
+  --root:#8a5a2b;--leaf:#3c9a4b;--stem:#2c7d86;--flower:#e0537c;--soil:#c08e2c;--water:#2a76cf;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font:15px/1.6 "Noto Sans JP",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+.app{display:grid;grid-template-columns:420px 1fr;height:100vh}
+aside{overflow-y:auto;border-right:1px solid var(--line);background:var(--panel)}
+#map{height:100%;min-height:360px}
+header{padding:18px 20px 10px}
+h1{font-size:20px;margin:0 0 4px;line-height:1.3}
+.lead{color:var(--sub);font-size:13px;margin:0}
+section{padding:12px 20px;border-top:1px solid var(--line)}
+h2{font-size:15px;margin:0 0 8px}
+label{font-size:13px;color:var(--sub)}
+input[type=text],input[type=number],select{font:inherit;font-size:16px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;width:100%;background:#fff;color:var(--ink)}
+button{font:inherit;font-size:14px;min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:700}
+button.on{background:var(--water);color:#fff;border-color:var(--water)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid var(--water);outline-offset:1px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row>input{flex:1}
+.seg button{flex:1}
+.seg button.sel{background:var(--ink);color:#fff}
+#status{font-size:13px;color:var(--sub);min-height:20px;margin-top:6px}
+.total{display:flex;align-items:center;gap:14px}
+.big{font-size:44px;font-weight:700;line-height:1}
+.grade{font-size:13px;color:var(--sub)}
+#radar{width:100%;height:280px;display:block}
+.el{border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;padding:10px 12px;margin:8px 0}
+.el .hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.el .nm{font-weight:700}
+.el .sc{font-weight:700;font-size:20px;color:var(--c)}
+.bar{height:6px;background:#eee;border-radius:3px;overflow:hidden;margin:4px 0 6px}
+.bar i{display:block;height:100%;background:var(--c)}
+.el ul{margin:0;padding-left:18px;font-size:13px;color:var(--sub)}
+.tip{font-size:13px;background:#f3f6f9;border-radius:8px;padding:8px 10px;margin-top:6px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px}
+.legend span{display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none}
+.legend span.off{opacity:.35}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.kp{border:1px dashed var(--water);border-radius:8px;padding:8px;margin:6px 0;font-size:13px}
+.kp .chk{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+details summary{cursor:pointer;font-weight:700;font-size:14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:8px}
+.note{font-size:12px;color:var(--sub)}
+@media(max-width:860px){.app{grid-template-columns:1fr;height:auto}#map{height:60vh}aside{order:2;border-right:0}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <header>
+    <h1>歩いて暮らせる街 6要素診断</h1>
+    <p class="lead">地図上の地点を中心に、徒歩圏にある「根・葉・茎・花・土・水」の量と近さを OpenStreetMap から数えて 0〜100 点で評価します。</p>
+  </header>
+
+  <section>
+    <h2>1. 地点を選ぶ</h2>
+    <div class="row">
+      <input id="q" type="text" placeholder="住所・駅名、または 35.68,139.76" aria-label="検索">
+      <button id="go">移動</button>
+    </div>
+    <p class="note" style="margin:6px 0 0">地図をクリックしても中心を選べます。</p>
+    <div style="margin-top:10px"><label>徒歩圏の半径</label></div>
+    <div class="row seg" id="radii">
+      <button data-r="400">400m<br><small>約5分</small></button>
+      <button data-r="800" class="sel">800m<br><small>約10分</small></button>
+      <button data-r="1200">1200m<br><small>約15分</small></button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="primary" id="run" style="flex:1">この地点を評価する</button>
+    </div>
+    <div id="status" role="status"></div>
+  </section>
+
+  <section id="result" hidden>
+    <h2>2. 評価結果</h2>
+    <div class="total">
+      <div><div class="big" id="total">–</div><div class="grade">総合（6要素の平均）</div></div>
+      <div class="grade" id="verdict" style="flex:1"></div>
+    </div>
+    <svg id="radar" aria-label="6要素レーダーチャート"></svg>
+    <div class="legend" id="legend"></div>
+    <div id="cards"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="save">この地点を保存して比較</button>
+      <button id="csv">CSV書き出し</button>
+      <button id="json">JSON書き出し</button>
+    </div>
+  </section>
+
+  <section id="kpSec" hidden>
+    <h2>3. 水：キーパーソンを置く</h2>
+    <p class="note" style="margin:0 0 8px">「水」は人のつながりなので地図には載りません。町内会長、商店主、民生委員、保健師、校長、子ども食堂の運営者など、要素同士をつなぐ人を地図に置き、誰がどの要素をつないでいるかを記録すると「水」の得点に反映されます。</p>
+    <button id="kpMode">地図をクリックしてキーパーソンを追加</button>
+    <div id="kpList"></div>
+  </section>
+
+  <section id="cmpSec" hidden>
+    <h2>4. 保存した地点の比較</h2>
+    <div style="overflow-x:auto"><table id="cmp"></table></div>
+    <button id="clr" style="margin-top:8px">比較リストを空にする</button>
+  </section>
+
+  <section>
+    <details>
+      <summary>評価の基準とデータの取り方</summary>
+      <div class="note" style="margin-top:6px">
+        <p>各指標は「基準値に達すると約80点、それ以上は緩やかに100点へ近づく」曲線で点数化しています。密度は 1km² あたりに換算するので、半径を変えても比べられます。基準値は地域に合わせて変えてください。</p>
+        <p><b>根（家）</b> 住宅として登録された建物＋用途未登録の建物×住宅とみなす割合。<br>
+        <b>葉（事業所）</b> office・craft の地点＋業務・商業・工業用の建物。<br>
+        <b>茎</b> 病院（病院・診療所・歯科）、学校（高校は満点、それ以外の学校は半分）、役所（役所・行政機関）、集会所（公民館・集会所・コミュニティセンター）の4種それぞれの「最寄りまでの近さ」と数。<br>
+        <b>花（お店）</b> 店舗・飲食店の密度＋業種の多様さ。<br>
+        <b>土（広場）</b> 公園・広場・歩行者空間の数、ベンチの数、最寄り広場までの近さ。<br>
+        <b>水（交流）</b> 地図から推定できる部分（カフェ・図書館・公民館・寺社などの交流拠点、要素の混ざり具合、店と施設・広場の近接、歩ける道の密度）と、あなたが置いたキーパーソンの情報を半々で合成。キーパーソン未入力なら地図推定のみ。</p>
+        <p>OpenStreetMap の登録状況は地域差が大きく、特に日本の建物用途は未登録が多いため、結果は「目安」です。</p>
+      </div>
+      <div class="grid2" id="params"></div>
+      <button id="reset" style="margin-top:8px">基準値を初期値に戻す</button>
+      <div style="margin-top:12px"><label>データ取得サーバー（空欄なら自動：日本のOSMサーバー→他の公開サーバーの順に試行）<input type="text" id="srv" placeholder="https://.../api/interpreter"></label></div>
+    </details>
+  </section>
+  <section class="note">背景地図・住所検索：国土地理院／施設データ © OpenStreetMap contributors（Overpass API 経由）</section>
+</aside>
+<div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const EL = [
+  {k:'root',  n:'根', d:'家',           c:'#8a5a2b'},
+  {k:'leaf',  n:'葉', d:'企業の事業所', c:'#3c9a4b'},
+  {k:'stem',  n:'茎', d:'病院・学校・役所・集会所', c:'#2c7d86'},
+  {k:'flower',n:'花', d:'お店',         c:'#e0537c'},
+  {k:'soil',  n:'土', d:'広場（人目を感じながら溜まれる場所）', c:'#c08e2c'},
+  {k:'water', n:'水', d:'つなぐ・キーパーソンの交流', c:'#2a76cf'},
+];
+const ELM = Object.fromEntries(EL.map(e=>[e.k,e]));
+const DEF = {
+  homeDensity:2000, homeYesShare:0.5,
+  officeDensity:120,
+  stemNear:400,
+  shopDensity:150, shopKinds:25,
+  plazaDensity:12, benchDensity:40, plazaNear:300,
+  thirdDensity:20, wayDensity:250, kpTarget:5
+};
+const PLABEL = {
+  homeDensity:'根：住宅数/km²の基準', homeYesShare:'根：用途未登録の建物を住宅とみなす割合(0〜1)',
+  officeDensity:'葉：事業所数/km²の基準', stemNear:'茎：満点となる最寄り距離(m)',
+  shopDensity:'花：店舗数/km²の基準', shopKinds:'花：業種数の基準',
+  plazaDensity:'土：広場・公園数/km²の基準', benchDensity:'土：ベンチ数/km²の基準', plazaNear:'土：満点となる最寄り広場距離(m)',
+  thirdDensity:'水：交流拠点数/km²の基準', wayDensity:'水：歩ける道の本数/km²の基準', kpTarget:'水：キーパーソン人数の基準'
+};
+let P = {...DEF};
+try{ const s = JSON.parse(localStorage.getItem('w6params')||'null'); if(s) P = {...DEF,...s}; }catch(e){}
+
+const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sat = (x,t) => t>0 ? 100*(1-Math.exp(-1.6*x/t)) : 0;
+const near = (d,full,R) => d==null ? 0 : d<=full ? 100 : Math.max(0, 100*(1-(d-full)/Math.max(1,(R*1.5-full))));
+const hav = (a,b,c,d) => {const r=Math.PI/180,x=Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2;return 12742000*Math.asin(Math.sqrt(x));};
+const $ = id => document.getElementById(id);
+
+// ---------- map ----------
+const map = L.map('map',{preferCanvas:true}).setView([35.681,139.767],15);
+// 直接開いたファイルは Referer を送らないため OSM 公式タイルは "Access blocked" になる。
+// Referer 不要の国土地理院タイルを既定にし、海外用に CARTO を切替候補に。
+const gsiAttr='<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
+const base={
+  '地理院地図（標準）':L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png',{maxZoom:18,attribution:gsiAttr}),
+  '地理院地図（淡色）':L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',{maxZoom:18,attribution:gsiAttr}),
+  '航空写真':L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{maxZoom:18,attribution:gsiAttr}),
+  'CARTO（海外用）':L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors © CARTO'})
+};
+base['地理院地図（淡色）'].addTo(map);
+L.control.layers(base,null,{position:'topright'}).addTo(map);
+map.attributionControl.addAttribution('施設データ © OpenStreetMap contributors');
+let center = map.getCenter(), R = 800;
+const centerMk = L.marker(center,{draggable:true}).addTo(map);
+const circle = L.circle(center,{radius:R,color:'#1f2421',weight:1.5,fillOpacity:.03,dashArray:'4 4'}).addTo(map);
+const layers = Object.fromEntries(EL.map(e=>[e.k,L.layerGroup().addTo(map)]));
+const kpLayer = L.layerGroup().addTo(map);
+function setCenter(ll){center=L.latLng(ll);centerMk.setLatLng(center);circle.setLatLng(center);}
+centerMk.on('dragend',()=>setCenter(centerMk.getLatLng()));
+
+let kpMode=false;
+map.on('click',e=>{ if(kpMode){addKP(e.latlng);setKpMode(false);} else setCenter(e.latlng); });
+
+document.querySelectorAll('#radii button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#radii button').forEach(x=>x.classList.remove('sel'));
+  b.classList.add('sel'); R=+b.dataset.r; circle.setRadius(R);
+});
+
+$('go').onclick = async()=>{
+  const q=$('q').value.trim(); if(!q) return;
+  const m=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if(m){setCenter([+m[1],+m[2]]);map.setView(center,15);return;}
+  status('検索中…');
+  // 1) 国土地理院の住所検索（日本の住所・駅名・施設名に強い）→ 2) Nominatim
+  try{
+    const r=await fetch('https://msearch.gsi.go.jp/address-search/AddressSearch?q='+encodeURIComponent(q));
+    const j=await r.json();
+    if(j.length){const [lo,la]=j[0].geometry.coordinates;setCenter([la,lo]);map.setView(center,15);status(j[0].properties.title);return;}
+  }catch(e){}
+  try{
+    const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=ja&q='+encodeURIComponent(q));
+    const j=await r.json();
+    if(!j.length){status('見つかりませんでした。別の書き方や緯度経度で試してください。');return;}
+    setCenter([+j[0].lat,+j[0].lon]); map.setView(center,15); status(j[0].display_name);
+  }catch(e){status('検索に失敗しました。地図をクリックするか、緯度経度（例：35.68,139.76）を入力してください。');}
+};
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click();});
+function status(t){$('status').textContent=t;}
+
+// ---------- data ----------
+const DEF_SERVERS=['https://overpass.osm.jp/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass-api.de/api/interpreter','https://maps.vk.com/osm/tools/overpass/api/interpreter'];
+function servers(){
+  let custom=''; try{custom=localStorage.getItem('w6server')||'';}catch(e){}
+  return custom?[custom,...DEF_SERVERS.filter(s=>s!==custom)]:DEF_SERVERS;
+}
+function buildPoiQuery(lat,lon,r){
+  const a=`(around:${r},${lat},${lon})`;
+  return `[out:json][timeout:60];
+(
+ nwr[shop]${a};
+ nwr[amenity~"^(restaurant|cafe|fast_food|bar|pub|marketplace|food_court|ice_cream|hospital|clinic|doctors|dentist|school|townhall|community_centre|social_centre|library|place_of_worship|social_facility|bench)$"]${a};
+ nwr[office]${a};
+ nwr[craft]${a};
+ nwr[leisure~"^(park|playground|garden|common)$"]${a};
+ nwr[place=square]${a};
+ way[highway=pedestrian]${a};
+)->.p;
+.p out center tags;`;
+}
+function buildCountQuery(lat,lon,r){
+  const a=`(around:${r},${lat},${lon})`;
+  return `[out:json][timeout:60];
+way[building~"^(house|residential|apartments|detached|terrace|semidetached_house|dormitory|bungalow)$"]${a}->.h; .h out count;
+way[building=yes]${a}->.y; .y out count;
+way[building~"^(office|commercial|industrial|warehouse|retail)$"]${a}->.c; .c out count;
+way[highway~"^(footway|pedestrian|path|living_street|residential|steps|unclassified|service|tertiary)$"]${a}->.w; .w out count;`;
+}
+let goodServer=null;
+async function overpass(q,label){
+  const list=goodServer?[goodServer,...servers().filter(s=>s!==goodServer)]:servers();
+  const errs=[];
+  for(const s of list){
+    const host=new URL(s).host;
+    status(`${label}：${host} に問い合わせ中…`);
+    let tm;
+    const timeout=new Promise((_,rej)=>{tm=setTimeout(()=>{const e=new Error('timeout');e.name='AbortError';rej(e);},70000);});
+    try{
+      // AbortSignal はプレビュー環境の通信中継で使えないため、Promise.race で時間切れを判定
+      const r=await Promise.race([fetch(s,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}}),timeout]);
+      const txt=await Promise.race([r.text(),timeout]);
+      if(!r.ok) throw new Error(r.status===429?'混雑（429 回数制限）':r.status===504?'混雑（504 タイムアウト）':'HTTP '+r.status);
+      let j; try{j=JSON.parse(txt);}catch(e){throw new Error('JSON以外の応答（サーバー過負荷の可能性）');}
+      if(j.remark&&/runtime error|timed out|out of memory/i.test(j.remark)) throw new Error('サーバー側で処理打ち切り');
+      clearTimeout(tm); goodServer=s; return j;
+    }catch(e){
+      clearTimeout(tm);
+      const busy=/混雑|打ち切り|JSON以外|応答なし/.test(e.message)||e.name==='AbortError';
+      errs.push({busy,t:`${host}：${e.name==='AbortError'?'70秒で応答なし':busy?e.message:'接続できない（'+e.message+'）'}`});
+    }
+  }
+  const err=new Error(errs.map(x=>x.t).join(' ／ '));
+  err.allConn=errs.every(x=>!x.busy);
+  throw err;
+}
+
+const HUB_RE=/集会所|公民館|自治会館|町内会館|コミュニティ|地区センター|市民センター|交流センター|ふれあい/;
+const HIGH_RE=/高等学校|高校|中等教育学校/;
+function classify(t){
+  const a=t.amenity, nm=t.name||'';
+  const third = /^(cafe|community_centre|social_centre|library|place_of_worship|social_facility)$/.test(a||'') || HUB_RE.test(nm);
+  if(/^(hospital|clinic|doctors|dentist)$/.test(a)) return {el:'stem',sub:'病院',third};
+  if(a==='school') return {el:'stem',sub:'学校',high:HIGH_RE.test(nm)||/(^|;)3/.test(t['isced:level']||''),third};
+  if(a==='townhall'||t.office==='government') return {el:'stem',sub:'役所',third};
+  if(a==='community_centre'||a==='social_centre'||HUB_RE.test(nm)) return {el:'stem',sub:'集会所',third:true};
+  if(a==='bench') return {el:'soil',sub:'ベンチ',third};
+  if(t.leisure||t.place==='square'||t.highway==='pedestrian') return {el:'soil',sub:'広場・公園',third};
+  if((t.shop&&t.shop!=='vacant')||/^(restaurant|cafe|fast_food|bar|pub|marketplace|food_court|ice_cream)$/.test(a)) return {el:'flower',sub:t.shop?('店:'+t.shop):('飲食:'+a),third};
+  if(t.office||t.craft) return {el:'leaf',sub:t.office?('office:'+t.office):('craft:'+t.craft),third};
+  if(third) return {el:'water',sub:a==='library'?'図書館':a==='place_of_worship'?'寺社・教会':'福祉・交流施設',third};
+  return null;
+}
+
+let last=null;      // last analysis raw
+let kps=[];         // key persons
+$('run').onclick = async()=>{
+  const b=$('run'); b.disabled=true;
+  try{
+    const lat=center.lat, lon=center.lng, la=lat.toFixed(6), lo=lon.toFixed(6);
+    const j=await overpass(buildPoiQuery(la,lo,R),'施設を取得');
+    let counts=[0,0,0,0], warn='';
+    try{
+      const c=await overpass(buildCountQuery(la,lo,R),'建物・道を集計');
+      counts=c.elements.filter(e=>e.type==='count').map(e=>+e.tags.total||0);
+    }catch(e){ warn='（建物・道の集計に失敗したため、根・葉・水の一部は0として計算しています。再実行で直ることがあります）'; }
+    const pts=[]; const seen=new Set();
+    for(const e of j.elements){
+      if(e.type==='count'||!e.tags) continue;
+      const id=e.type+e.id; if(seen.has(id)) continue; seen.add(id);
+      const la=e.lat??e.center?.lat, lo=e.lon??e.center?.lon; if(la==null) continue;
+      const c=classify(e.tags); if(!c) continue;
+      pts.push({...c,lat:la,lon:lo,name:e.tags.name||'',d:hav(lat,lon,la,lo)});
+    }
+    last={lat,lon,R,pts,homesTagged:counts[0]||0,bYes:counts[1]||0,bBiz:counts[2]||0,ways:counts[3]||0,at:new Date()};
+    status(`取得完了（${new URL(goodServer).host}）：施設 ${pts.length} 件、建物 ${(counts[0]||0)+(counts[1]||0)+(counts[2]||0)} 棟`+warn);
+    drawPoints(); render();
+  }catch(e){
+    status('取得に失敗しました。'+(e.allConn
+      ? 'どのサーバーにも接続できませんでした。'+(window!==window.top?'いまプレビュー画面の中で開かれています。ファイルをダウンロードしてChromeやEdgeで直接開くと接続できることが多いです。':'社内ネットワークなどで遮断されている可能性があります。')
+      : '公開サーバーが混雑しています。1〜2分おいて再実行するか、半径を小さくしてください。')+' 詳細：'+e.message);
+  }
+  b.disabled=false;
+};
+
+// ---------- scoring ----------
+function score(){
+  const {pts,R}=last, km2=Math.PI*(R/1000)**2;
+  const by=k=>pts.filter(p=>p.el===k);
+  const nearest=arr=>arr.length?Math.min(...arr.map(p=>p.d)):null;
+  const res={};
+  // 根
+  const homes=last.homesTagged+last.bYes*P.homeYesShare;
+  res.root={s:sat(homes/km2,P.homeDensity),items:[
+    `住宅と推定される建物 約${Math.round(homes)}棟（${Math.round(homes/km2)}棟/km²）`,
+    `うち住宅として登録 ${last.homesTagged}棟／用途未登録 ${last.bYes}棟×${P.homeYesShare}`]};
+  // 葉
+  const leaf=by('leaf'); const off=leaf.length+last.bBiz;
+  res.leaf={s:sat(off/km2,P.officeDensity),items:[
+    `事業所の地点 ${leaf.length}件＋業務・商業・工業の建物 ${last.bBiz}棟（${Math.round(off/km2)}/km²）`]};
+  // 茎
+  const st=by('stem'); const subs=['病院','学校','役所','集会所']; let sum=0; const it=[];
+  for(const s of subs){
+    let a=st.filter(p=>p.sub===s), sc, dn;
+    if(s==='学校'){
+      const hi=a.filter(p=>p.high), lo=a.filter(p=>!p.high);
+      const sh=near(nearest(hi),P.stemNear,R), sl=near(nearest(lo),P.stemNear,R)*0.5;
+      sc=Math.max(sh,sl); dn=nearest(hi);
+      it.push(`学校 ${a.length}校（うち高校 ${hi.length}）・最寄り高校 ${dn==null?'圏内になし':Math.round(dn)+'m'} → ${Math.round(sc)}点`);
+    }else{
+      dn=nearest(a); sc=near(dn,P.stemNear,R)*0.85+Math.min(15,a.length*5);
+      if(!a.length) sc=0;
+      it.push(`${s} ${a.length}件・最寄り ${dn==null?'圏内になし':Math.round(dn)+'m'} → ${Math.round(sc)}点`);
+    }
+    sum+=Math.min(100,sc);
+  }
+  res.stem={s:sum/4,items:it};
+  // 花
+  const fl=by('flower'); const kinds=new Set(fl.map(p=>p.sub)).size;
+  res.flower={s:0.7*sat(fl.length/km2,P.shopDensity)+0.3*sat(kinds,P.shopKinds),items:[
+    `店舗・飲食店 ${fl.length}件（${Math.round(fl.length/km2)}/km²）`,`業種の種類 ${kinds}種`]};
+  // 土
+  const so=by('soil'), plaza=so.filter(p=>p.sub!=='ベンチ'), bench=so.filter(p=>p.sub==='ベンチ');
+  const pn=nearest(plaza);
+  res.soil={s:0.5*sat(plaza.length/km2,P.plazaDensity)+0.2*sat(bench.length/km2,P.benchDensity)+0.3*near(pn,P.plazaNear,R),items:[
+    `公園・広場・歩行者空間 ${plaza.length}か所／ベンチ ${bench.length}基`,`最寄りの広場まで ${pn==null?'圏内になし':Math.round(pn)+'m'}`]};
+  // 水（地図推定）
+  const third=pts.filter(p=>p.third).length;
+  const c4=['leaf','stem','flower','soil'].map(k=>by(k).length), tot=c4.reduce((a,b)=>a+b,0);
+  const ent=tot?-c4.filter(x=>x).reduce((a,x)=>a+(x/tot)*Math.log(x/tot),0)/Math.log(4)*100:0;
+  const anchors=pts.filter(p=>p.el==='stem'||(p.el==='soil'&&p.sub!=='ベンチ'));
+  const prox=fl.length?fl.filter(f=>anchors.some(a=>hav(f.lat,f.lon,a.lat,a.lon)<=200)).length/fl.length*100:0;
+  const wmap=0.35*sat(third/km2,P.thirdDensity)+0.25*ent+0.2*prox+0.2*sat(last.ways/km2,P.wayDensity);
+  const witems=[`交流拠点（カフェ・図書館・公民館・寺社など）${third}か所`,
+    `要素の混ざり具合 ${Math.round(ent)}点／店の${Math.round(prox)}%が施設・広場から200m以内`,
+    `歩ける道 ${last.ways}本（${Math.round(last.ways/km2)}/km²）`];
+  let ws=wmap;
+  if(kps.length){
+    const cov=new Set(kps.flatMap(k=>k.links)).size;
+    const hubs=kps.filter(k=>k.links.length>=3).length;
+    const kp=0.4*sat(kps.length,P.kpTarget)+0.4*cov/5*100+0.2*Math.min(100,hubs*34);
+    ws=0.5*wmap+0.5*kp;
+    witems.push(`キーパーソン ${kps.length}人・つないでいる要素 ${cov}/5・3要素以上をつなぐ人 ${hubs}人 → ${Math.round(kp)}点`);
+  }else witems.push('キーパーソン未入力のため地図推定のみ（下の「3. 水」で追加できます）');
+  res.water={s:ws,items:witems};
+  for(const k in res) res[k].s=Math.max(0,Math.min(100,res[k].s));
+  return res;
+}
+
+const TIPS={
+  root:'住む人が少ない状態です。空き家・空き地の活用や、店舗の上に住む形の住まいを増やすと歩く人が増えます。',
+  leaf:'働く場所が少ない状態です。サテライトオフィスや小さな工房など、昼間に人がいる場をつくると平日の賑わいが生まれます。',
+  stem:'暮らしの基盤となる施設が遠いか欠けています。どの施設が圏内にないかを確認し、出張窓口や巡回診療なども検討を。',
+  flower:'日常の買い物先が少ない状態です。マルシェや移動販売、空き店舗の暫定利用から始める方法があります。',
+  soil:'人目のある中で溜まれる場所が足りません。ベンチを置く、道の一部を広場化するなど小さな工夫から始められます。',
+  water:'要素同士をつなぐ流れが弱い状態です。施設と店を行き来する人や、場をつなぐキーパーソンを見つけて記録してみてください。'
+};
+
+function render(){
+  const res=score(); last.res=res;
+  $('result').hidden=false; $('kpSec').hidden=false;
+  const tot=EL.reduce((a,e)=>a+res[e.k].s,0)/6; last.total=tot;
+  $('total').textContent=Math.round(tot);
+  const weak=EL.slice().sort((a,b)=>res[a.k].s-res[b.k].s)[0];
+  $('verdict').textContent=(tot>=75?'歩いて暮らせる要素がよく揃っています。':tot>=55?'おおむね揃っていますが、弱い要素があります。':tot>=35?'いくつかの要素が不足しています。':'歩いて暮らすには多くの要素が足りません。')+`いちばん弱いのは「${weak.n}（${weak.d.split('（')[0]}）」です。`;
+  $('cards').innerHTML=EL.map(e=>{const r=res[e.k];return `<div class="el" style="--c:${e.c}">
+    <div class="hd"><span class="nm">${e.n}＝${esc(e.d)}</span><span class="sc">${Math.round(r.s)}</span></div>
+    <div class="bar"><i style="width:${r.s.toFixed(1)}%"></i></div>
+    <ul>${r.items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>
+    ${r.s<50?`<div class="tip">${esc(TIPS[e.k])}</div>`:''}</div>`}).join('');
+  drawRadar(res);
+}
+const rObs=new ResizeObserver(()=>{if(last?.res) drawRadar(last.res);}); rObs.observe($('radar'));
+function drawRadar(res){
+  const s=$('radar'),W=s.clientWidth,H=s.clientHeight; if(!W) return;
+  const cx=W/2,cy=H/2+4,rad=Math.min(W,H)/2-34;
+  const pt=(i,v)=>{const a=-Math.PI/2+i*Math.PI/3;return [cx+Math.cos(a)*rad*v,cy+Math.sin(a)*rad*v];};
+  let g='';
+  for(const v of [.25,.5,.75,1]) g+=`<polygon points="${EL.map((e,i)=>pt(i,v).join(',')).join(' ')}" fill="none" stroke="#ddd"/>`;
+  EL.forEach((e,i)=>{const [x,y]=pt(i,1);g+=`<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="#e5e5e5"/>`;
+    const [lx,ly]=pt(i,1.17);g+=`<text x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="middle" font-size="14" font-weight="700" fill="${e.c}">${e.n} ${Math.round(res[e.k].s)}</text>`;});
+  g+=`<polygon points="${EL.map((e,i)=>pt(i,res[e.k].s/100).join(',')).join(' ')}" fill="rgba(42,118,207,.18)" stroke="#2a76cf" stroke-width="2"/>`;
+  EL.forEach((e,i)=>{const [x,y]=pt(i,res[e.k].s/100);g+=`<circle cx="${x}" cy="${y}" r="4.5" fill="${e.c}"/>`;});
+  s.innerHTML=g;
+}
+
+function drawPoints(){
+  EL.forEach(e=>layers[e.k].clearLayers());
+  for(const p of last.pts){
+    const e=ELM[p.el];
+    L.circleMarker([p.lat,p.lon],{radius:p.sub==='ベンチ'?3:5,color:'#fff',weight:1,fillColor:e.c,fillOpacity:.9})
+      .bindTooltip(`${e.n}｜${esc(p.sub)}${p.high?'（高校）':''}${p.name?'<br>'+esc(p.name):''}<br>中心から${Math.round(p.d)}m`)
+      .addTo(layers[e.k]);
+  }
+  $('legend').innerHTML=EL.map(e=>`<span data-k="${e.k}" role="button" tabindex="0"><i class="dot" style="background:${e.c}"></i>${e.n} ${e.k==='root'?'(件数のみ)':last.pts.filter(p=>p.el===e.k).length}</span>`).join('');
+  $('legend').querySelectorAll('span').forEach(sp=>sp.onclick=()=>{
+    const l=layers[sp.dataset.k]; if(map.hasLayer(l)){map.removeLayer(l);sp.classList.add('off');}else{map.addLayer(l);sp.classList.remove('off');}
+  });
+  map.fitBounds(circle.getBounds());
+}
+
+// ---------- key persons (水) ----------
+function setKpMode(v){kpMode=v;$('kpMode').classList.toggle('on',v);$('kpMode').textContent=v?'地図上の場所をクリック（取り消すにはもう一度押す）':'地図をクリックしてキーパーソンを追加';}
+$('kpMode').onclick=()=>setKpMode(!kpMode);
+function addKP(ll){kps.push({id:Date.now(),lat:ll.lat,lon:ll.lng,name:'',role:'',links:[]});renderKP();}
+function renderKP(){
+  kpLayer.clearLayers();
+  for(const k of kps){
+    L.circleMarker([k.lat,k.lon],{radius:9,color:'#2a76cf',weight:3,fillColor:'#fff',fillOpacity:1})
+      .bindTooltip(esc(k.name||'キーパーソン')+(k.role?'｜'+esc(k.role):'')).addTo(kpLayer);
+    // 線で「つなぐ」先の最寄り施設を結ぶ
+    for(const l of k.links){
+      if(!last||l==='root') continue;
+      const c=last.pts.filter(p=>p.el===l).map(p=>({p,d:hav(k.lat,k.lon,p.lat,p.lon)})).sort((a,b)=>a.d-b.d)[0];
+      if(c) L.polyline([[k.lat,k.lon],[c.p.lat,c.p.lon]],{color:ELM[l].c,weight:2,dashArray:'5 5'}).addTo(kpLayer);
+    }
+  }
+  $('kpList').innerHTML=kps.map((k,i)=>`<div class="kp" data-i="${i}">
+    <div class="row"><input type="text" data-f="name" placeholder="名前・呼び名" value="${esc(k.name)}"><input type="text" data-f="role" placeholder="役割（例：町内会長）" value="${esc(k.role)}"></div>
+    <div class="chk">つないでいる要素：${['root','leaf','stem','flower','soil'].map(x=>`<label><input type="checkbox" data-l="${x}" ${k.links.includes(x)?'checked':''}> ${ELM[x].n}</label>`).join('')}</div>
+    <button data-del style="margin-top:4px;min-height:32px">削除</button></div>`).join('');
+  $('kpList').querySelectorAll('.kp').forEach(div=>{
+    const k=kps[+div.dataset.i];
+    div.querySelectorAll('input[data-f]').forEach(inp=>inp.oninput=()=>{k[inp.dataset.f]=inp.value;});
+    div.querySelectorAll('input[data-f]').forEach(inp=>inp.onchange=()=>renderKP());
+    div.querySelectorAll('input[data-l]').forEach(cb=>cb.onchange=()=>{k.links=cb.checked?[...k.links,cb.dataset.l]:k.links.filter(x=>x!==cb.dataset.l);renderKP();});
+    div.querySelector('[data-del]').onclick=()=>{kps.splice(+div.dataset.i,1);renderKP();};
+  });
+  if(last) render();
+}
+
+// ---------- save / compare / export ----------
+let saved=[]; try{saved=JSON.parse(localStorage.getItem('w6saved')||'[]');}catch(e){}
+function persist(){try{localStorage.setItem('w6saved',JSON.stringify(saved));}catch(e){}}
+function rowOf(){return {name:($('q').value.trim()||`${last.lat.toFixed(4)},${last.lon.toFixed(4)}`),lat:+last.lat.toFixed(6),lon:+last.lon.toFixed(6),radius:last.R,total:Math.round(last.total),...Object.fromEntries(EL.map(e=>[e.k,Math.round(last.res[e.k].s)])),keypersons:kps.length,date:last.at.toLocaleString('ja-JP')};}
+$('save').onclick=()=>{saved.push(rowOf());persist();renderCmp();};
+$('clr').onclick=()=>{saved=[];persist();renderCmp();};
+function renderCmp(){
+  $('cmpSec').hidden=!saved.length;
+  $('cmp').innerHTML=`<tr><th>地点</th><th>半径</th>${EL.map(e=>`<th style="color:${e.c}">${e.n}</th>`).join('')}<th>総合</th></tr>`+
+    saved.map(s=>`<tr><td>${esc(s.name)}</td><td>${s.radius}m</td>${EL.map(e=>`<td>${s[e.k]}</td>`).join('')}<td><b>${s.total}</b></td></tr>`).join('');
+}
+function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+$('csv').onclick=()=>{
+  const rows=saved.length?saved:[rowOf()]; const keys=Object.keys(rows[0]);
+  const head=keys.map(k=>({root:'根_家',leaf:'葉_事業所',stem:'茎_施設',flower:'花_お店',soil:'土_広場',water:'水_交流'}[k]||k));
+  download('walkable_6elements.csv','﻿'+[head.join(','),...rows.map(r=>keys.map(k=>`"${String(r[k]).replace(/"/g,'""')}"`).join(','))].join('\n'),'text/csv');
+};
+$('json').onclick=()=>download('walkable_6elements.json',JSON.stringify({site:rowOf(),detail:Object.fromEntries(EL.map(e=>[e.n,last.res[e.k]])),keypersons:kps,points:last.pts},null,1),'application/json');
+renderCmp();
+
+// ---------- parameters ----------
+function renderParams(){
+  $('params').innerHTML=Object.keys(DEF).map(k=>`<label>${PLABEL[k]}<input type="number" step="any" data-p="${k}" value="${P[k]}"></label>`).join('');
+  $('params').querySelectorAll('input').forEach(i=>i.onchange=()=>{P[i.dataset.p]=+i.value||0;try{localStorage.setItem('w6params',JSON.stringify(P));}catch(e){} if(last) render();});
+}
+$('reset').onclick=()=>{P={...DEF};try{localStorage.removeItem('w6params');}catch(e){} renderParams(); if(last) render();};
+renderParams();
+try{$('srv').value=localStorage.getItem('w6server')||'';}catch(e){}
+$('srv').onchange=()=>{const v=$('srv').value.trim();try{v?localStorage.setItem('w6server',v):localStorage.removeItem('w6server');}catch(e){} goodServer=null;};
+
+window.__w6={classify,score:()=>score(),setLast:v=>{last=v;},render,drawPoints,setKps:v=>{kps=v;}};
+}
+</script>
+</body>
+</html>
